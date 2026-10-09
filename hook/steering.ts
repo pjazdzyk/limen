@@ -54,6 +54,7 @@ export default function limenSteering(pi: PiApi): void {
 		jobDir = undefined;
 		sent.clear();
 	};
+	const send = (text: string) => pi.sendUserMessage(text, { deliverAs: "steer" });
 	const sweep = () => {
 		// Before the first run an idle send would start a run ahead of the task prompt, and Pi would refuse that prompt.
 		if (!jobDir || !context || (!ran && context.isIdle())) {
@@ -68,7 +69,7 @@ export default function limenSteering(pi: PiApi): void {
 				}
 			}
 			for (const name of pendingNames(jobDir)) {
-				if (!sent.has(name) && !deliver(pi, jobDir, name, sent)) {
+				if (!sent.has(name) && !deliver(send, jobDir, name, sent)) {
 					break;
 				}
 			}
@@ -148,7 +149,35 @@ function openJob(): string | undefined {
 	}
 }
 
-function deliver(pi: PiApi, job: string, name: string, sent: Map<string, { text: string; at: number }>): boolean {
+/**
+ * Delivers every pending steer in order through `send`, for an engine that cannot load this hook (claude). A steer
+ * written to claude's input is in its conversation, so it counts as delivered once the write returns.
+ */
+export function sweepSteers(job: string, send: (text: string) => void): number {
+	const sent = new Map<string, { text: string; at: number }>();
+	let count = 0;
+	try {
+		for (const name of pendingNames(job)) {
+			if (!deliver(send, job, name, sent)) {
+				break;
+			}
+			if (sent.delete(name)) {
+				delivered(job, name);
+				count += 1;
+			}
+		}
+	} catch {
+		// Delivery is advisory; inbox files remain until a later sweep.
+	}
+	return count;
+}
+
+function deliver(
+	send: (text: string) => void,
+	job: string,
+	name: string,
+	sent: Map<string, { text: string; at: number }>,
+): boolean {
 	const inbox = join(job, "steer", "inbox", name);
 	const claim = join(job, "steer", "claims", name);
 	const delivered = join(job, "steer", "delivered", name);
@@ -172,7 +201,7 @@ function deliver(pi: PiApi, job: string, name: string, sent: Map<string, { text:
 	}
 	sent.set(name, { text, at: Date.now() });
 	try {
-		pi.sendUserMessage(text, { deliverAs: "steer" });
+		send(text);
 		return true;
 	} catch {
 		sent.delete(name);

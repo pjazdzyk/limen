@@ -14,6 +14,7 @@ import {
 	writeHandshake,
 } from "../job/record.ts";
 import { enqueueSteer } from "../job/steer-inbox.ts";
+import { claudeLaunch, claudePermissions, driveClaude } from "./claude.ts";
 import {
 	containEscapedDescendants,
 	discoverEscapedDescendants,
@@ -175,11 +176,22 @@ export async function runInternalJob(): Promise<void> {
 			await finalizeJob(jobDir, "failed", reason, shutdownDeadline);
 		})();
 	};
+	const claude =
+		profile.id === "claude"
+			? await claudeLaunch({
+					jobDir,
+					root: process.env.LIMEN_CONTEXT_ROOT || worktree,
+					taskFile,
+					preamble,
+					resume: process.env.LIMEN_CONTINUE === "1",
+				})
+			: undefined;
 	const args = argvFor(profile, {
 		jsonMode: true,
 		jobDir,
+		...(claude ? { session: claude.session } : {}),
 		label,
-		preamble,
+		preamble: claude?.preamble ?? preamble,
 		extensions: [
 			`${HOOK}/finish.ts`,
 			`${HOOK}/steering.ts`,
@@ -206,13 +218,16 @@ export async function runInternalJob(): Promise<void> {
 	for (const name of privateEnvironment.split(" ")) {
 		delete childEnvironment[name];
 	}
-	// A detached job must not inherit the coordinator's Herdr pane.
+	// A detached job must not inherit the coordinator's Herdr pane, nor its Claude Code session: that session's id,
+	// messaging socket and token belong to the coordinator, not the job. Claude settings and login stay untouched.
+	const callerClaude =
+		/^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_(ENTRYPOINT|EXECPATH|SSE_PORT|CHILD_SESSION|SESSION_\w+|MESSAGING_\w+))$/;
 	for (const name of Object.keys(childEnvironment)) {
-		if (name.startsWith("HERDR_")) {
+		if (name.startsWith("HERDR_") || callerClaude.test(name)) {
 			delete childEnvironment[name];
 		}
 	}
-	const parser = createStreamParser();
+	const parser = createStreamParser(profile.id);
 	const seen = { activity: "", activityAt: 0, assistant: "", stop: "", tool: "", progress: 0 };
 	const failLog = (error: unknown) =>
 		appendLimenLog(jobDir, `log write failed: ${error instanceof Error ? error.message : String(error)}`).catch(
@@ -239,12 +254,20 @@ export async function runInternalJob(): Promise<void> {
 	};
 	const child = spawn(engineBinary(profile), args, {
 		cwd: worktree,
-		stdio: ["ignore", "pipe", "pipe"],
+		stdio: [claude ? "pipe" : "ignore", "pipe", "pipe"],
 		env: childEnvironment,
 	});
+	const driver = claude && child.stdin ? driveClaude(child.stdin, jobDir, claude.session, claude.message) : undefined;
 	// A pipe can cut a multi-byte UTF-8 letter between two chunks; the stream's decoder keeps the cut bytes for the next one.
 	child.stdout?.setEncoding("utf8");
-	child.stdout?.on("data", (chunk: string) => apply(parser.push(chunk)));
+	child.stdout?.on("data", (chunk: string) => {
+		driver?.tee(chunk);
+		const events = parser.push(chunk);
+		apply(events);
+		if (events.some((event) => event.kind === "assistant" && event.settled)) {
+			driver?.settled();
+		}
+	});
 	child.stderr?.on("data", (chunk: Buffer | string) => {
 		seen.progress += 1;
 		pending = pending.then(() => appendFile(`${jobDir}/log`, chunk.toString())).catch(failLog);
@@ -262,6 +285,10 @@ export async function runInternalJob(): Promise<void> {
 	}
 	await atomicWrite(`${jobDir}/state`, "running\n");
 	await appendLimenLog(jobDir, "worker started");
+	if (claude) {
+		const { mode, tools } = claudePermissions();
+		await appendLimenLog(jobDir, `claude permission mode ${mode}; pre-approved tools: ${tools.join(", ") || "none"}`);
+	}
 	const enginePid = child.pid;
 	const stallWatch: ToolStallWatch = { tool: "", born: "", started: 0 };
 	let observing = false;
@@ -381,6 +408,7 @@ export async function runInternalJob(): Promise<void> {
 		void enqueueSteer(jobDir, text).catch(failLog);
 	}, steerAt);
 	const result = await outcome;
+	driver?.close();
 	clearTimeout(timeout);
 	clearTimeout(deadlineSteer);
 	clearTimeout(stallTimer);
@@ -390,6 +418,12 @@ export async function runInternalJob(): Promise<void> {
 	}
 	apply(parser.flush());
 	await pending;
+	// Claude cannot load the finish hook. It exits only after the driver closed its input at a turn's result, so a clean
+	// exit whose last result is no error is its finish, and that result is its handoff.
+	const cleanExit = !(exhausted || stopRequested || result.error || result.signal) && result.code === 0;
+	if (driver && cleanExit && !isFailedStopReason(seen.stop)) {
+		await atomicWrite(`${jobDir}/session-ended`, `${new Date().toISOString()}\n`).catch(() => {});
+	}
 	// Only `finish` writes the receipt: a reply that fails after it, such as "Prompt is too long", leaves the job done,
 	// and the done wake shows no stop reason (F973). The log keeps it.
 	const finished = Boolean(await textFile(`${jobDir}/session-ended`));
@@ -426,6 +460,19 @@ export async function failInternalJob(error: unknown): Promise<void> {
 	}
 	await finalizeJob(jobDir, "failed", error instanceof Error ? error.message : String(error));
 }
+/** A settled message that repeats the streamed text is not logged twice. */
+async function recordAssistant(
+	jobDir: string,
+	event: Extract<StreamEvent, { kind: "assistant" }>,
+	seen: { assistant: string; stop: string },
+): Promise<void> {
+	const repeated = event.settled && event.text === seen.assistant;
+	seen.assistant = event.text;
+	seen.stop = event.stopReason ?? "";
+	if (event.text && !repeated) {
+		await appendFile(`${jobDir}/log`, `${event.text}\n`);
+	}
+}
 async function recordEvents(
 	jobDir: string,
 	events: readonly StreamEvent[],
@@ -452,11 +499,7 @@ async function recordEvents(
 				await appendFile(`${jobDir}/log`, `${event.name}\n`);
 			}
 		} else if (event.kind === "assistant") {
-			seen.assistant = event.text;
-			seen.stop = event.stopReason ?? "";
-			if (event.text) {
-				await appendFile(`${jobDir}/log`, `${event.text}\n`);
-			}
+			await recordAssistant(jobDir, event, seen);
 		} else {
 			seen.progress += 1;
 			await appendFile(`${jobDir}/log`, `${event.line}\n`);

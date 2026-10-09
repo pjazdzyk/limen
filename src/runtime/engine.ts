@@ -3,11 +3,12 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { claudeArgv, preflightClaude } from "./claude.ts";
 
-export type EngineId = "pi" | "omp" | "devin";
+export type EngineId = "pi" | "omp" | "devin" | "claude";
 export type EngineProfile = {
 	readonly id: EngineId;
-	readonly binaryEnv: "LIMEN_PI" | "LIMEN_OMP" | "LIMEN_DEVIN";
+	readonly binaryEnv: "LIMEN_PI" | "LIMEN_OMP" | "LIMEN_DEVIN" | "LIMEN_CLAUDE";
 	readonly binaryDefault: EngineId;
 	readonly herdrKind: EngineId;
 	readonly projectTrust: boolean;
@@ -25,6 +26,8 @@ export type EngineArgv = {
 	readonly thinking?: string;
 	readonly continueValue?: string;
 	readonly taskFile?: string;
+	/** Claude only: the session id to start, or to resume when `continueValue` is set. */
+	readonly session?: string;
 };
 export const ENGINES: { readonly [K in EngineId]: EngineProfile } = {
 	pi: {
@@ -56,9 +59,20 @@ export const ENGINES: { readonly [K in EngineId]: EngineProfile } = {
 		sessionName: false,
 		authCheck: false,
 	},
+	// The official, unmodified Claude Code binary in print mode. It authenticates itself; see runtime/claude.ts.
+	claude: {
+		id: "claude",
+		binaryEnv: "LIMEN_CLAUDE",
+		binaryDefault: "claude",
+		herdrKind: "claude",
+		projectTrust: false,
+		sessionName: false,
+		authCheck: false,
+	},
 };
+const isEngineId = (id: string): id is EngineId => id === "pi" || id === "omp" || id === "devin" || id === "claude";
 export function engineProfile(id: string): EngineProfile {
-	if (id === "pi" || id === "omp" || id === "devin") {
+	if (isEngineId(id)) {
 		return ENGINES[id];
 	}
 	throw new Error(`unknown engine ${id}`);
@@ -74,10 +88,10 @@ export function refuseOmp(flag?: string): void {
 export function resolveSpawnEngine(flag?: string): EngineProfile {
 	refuseOmp(flag);
 	const raw = (flag ?? process.env.LIMEN_ENGINE)?.trim() || "pi";
-	if (raw === "pi" || raw === "devin") {
+	if (raw === "pi" || raw === "devin" || raw === "claude") {
 		return ENGINES[raw];
 	}
-	throw new Error("--engine must be pi or devin");
+	throw new Error("--engine must be pi, devin or claude");
 }
 export function engineBinary(profile: EngineProfile): string {
 	return process.env[profile.binaryEnv] ?? profile.binaryDefault;
@@ -85,8 +99,12 @@ export function engineBinary(profile: EngineProfile): string {
 export async function jobProfile(jobDir: string): Promise<EngineProfile> {
 	return engineProfile((await readFile(`${jobDir}/engine`, "utf8").catch(() => "pi")).trim() || "pi");
 }
-// Package fallback when neither --model nor the role's environment variable names a model.
-export function defaultModel(review: boolean): string {
+// Package fallback when neither --model nor the role's environment variable names a model. Claude Code takes
+// its own model names, so a claude job reads LIMEN_CLAUDE_MODEL instead and falls back to the `sonnet` alias.
+export function defaultModel(review: boolean, engine: EngineId = "pi"): string {
+	if (engine === "claude") {
+		return process.env.LIMEN_CLAUDE_MODEL?.trim() || "sonnet";
+	}
 	return process.env[review ? "LIMEN_REVIEWER_MODEL" : "LIMEN_WORKER_MODEL"]?.trim() || "pi-claude/claude-opus-5-5";
 }
 // The reasoning levels Pi reads, as `--thinking <level>` or as a `:<level>` end of `--model`.
@@ -99,6 +117,10 @@ export function preflightEngine(profile: EngineProfile, model?: string, provider
 	}
 	if (!(process.env.PATH ?? "").split(":").some((dir) => dir && existsSync(`${dir}/${profile.binaryDefault}`))) {
 		throw new Error(`${profile.binaryDefault} is not on PATH; install it`);
+	}
+	if (profile.id === "claude") {
+		preflightClaude(engineBinary(profile));
+		return;
 	}
 	// The bridge signs in through Claude Code, so Pi's own auth store has no say over a bridged route.
 	if (!profile.authCheck || bridged(provider, model) || process.env.LIMEN_PREFLIGHT !== "auth") {
@@ -122,6 +144,9 @@ export function preflightEngine(profile: EngineProfile, model?: string, provider
 export function argvFor(profile: EngineProfile, slots: EngineArgv): string[] {
 	if (profile.id === "omp") {
 		throw new Error(OMP_REFUSED);
+	}
+	if (profile.id === "claude") {
+		return claudeArgv(slots);
 	}
 	const args: string[] = [];
 	if (slots.jsonMode) {

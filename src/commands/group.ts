@@ -109,6 +109,9 @@ function teamRouteFlag(value: string): TeamRoute {
 	if (engine === "devin") {
 		throw new Error("--engine devin runs detached jobs only and cannot be a group team's engine");
 	}
+	if (engine === "claude") {
+		throw new Error("groups need Limen's group hook inside each engine; claude cannot load it, use engine pi");
+	}
 	return { engine, provider: route[2], model: route[3], thinking: route[4] };
 }
 function teamExtensionPaths(values: readonly string[]): Record<string, string[]> {
@@ -310,11 +313,12 @@ async function teamExtensionPathsByTeam(
 ): Promise<Record<string, string[]>> {
 	const teamExtensions: Record<string, string[]> = {};
 	for (const team of settings.teams) {
-		teamExtensions[team] = await normalizeWorkerExtensions(
-			[...options.extensions, ...(options.teamSelections[team] ?? [])],
-			cwd,
-			resolveSpawnEngine(settings.routes[team]?.engine).id,
-		);
+		const selected = [...options.extensions, ...(options.teamSelections[team] ?? [])];
+		const engine = resolveSpawnEngine(settings.routes[team]?.engine).id;
+		if (selected.length && engine !== "pi") {
+			throw new Error("--extension is supported only for Pi workers in a group; use engine pi for that team");
+		}
+		teamExtensions[team] = await normalizeWorkerExtensions(selected, cwd, engine);
 	}
 	return teamExtensions;
 }

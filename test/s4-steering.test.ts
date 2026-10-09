@@ -24,6 +24,7 @@ import {
 
 const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
 const FLAGS = ["--engine", "pi", "--detached"];
+const CLAUDE = ["--engine", "claude", "--model", "haiku", "--detached"];
 // One marker per project guidance source; the package capability frame and its cue are read from their own file.
 const STYLE = "style-marker-s4";
 const REGISTER = "register-marker-s4";
@@ -106,6 +107,24 @@ test("a worker's session holds each steer once and in order, a refused one too; 
 	const before = readdirSync(join(dir, "steer"), { recursive: true }).sort();
 	assert.equal(limen(p, ["steer", parent, "late"]).status, 1);
 	assert.deepEqual(readdirSync(join(dir, "steer"), { recursive: true }).sort(), before);
+});
+
+// Claude takes steers on its input, and by default only Bash is pre-approved.
+test("a running claude job gets each steer once and in order; an ended one refuses a late steer and writes nothing", async () => {
+	const id = spawnJob(p, "tool npm test\nblock\nsay fixed", CLAUDE);
+	const dir = jobDir(p, id);
+	await until(dir, () => existsSync(join(dir, "fake-blocked-1")));
+	for (const [index, text] of ["one", "two"].entries()) {
+		assert.match(limen(p, ["steer", id, text]).stdout, new RegExp(` · steer 000${index + 1} · delivered\n`));
+	}
+	await release(dir);
+	assert.equal(waitJob(p, id), "done");
+	assert.deepEqual(steers(dir), ["one", "two"]);
+	assert.deepEqual([jobFile(p, id, "tool-calls"), jobFile(p, id, "result")], ["1", "fixed"]);
+	const before = readdirSync(join(dir, "steer"), { recursive: true }).sort();
+	assert.equal(limen(p, ["steer", id, "late"]).status, 1);
+	assert.deepEqual(readdirSync(join(dir, "steer"), { recursive: true }).sort(), before);
+	assert.ok(argv(id).join(" ").includes("--permission-mode acceptEdits --allowedTools=Bash "));
 });
 
 test("a worker prompt carries register and styleguide once, vision and board pointers, and no board body", () => {
