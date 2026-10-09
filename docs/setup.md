@@ -8,7 +8,7 @@ Install Limen, define the project, and ask an agent to do the work.
 
 - **Operating system:** macOS or Linux. Limen does not support Windows.
 - **Tools:** Node.js 24 or later, and Git.
-- **Engine:** Pi (`pi`) on `PATH`. Limen starts jobs on Pi only and refuses OMP (see [Package fallbacks](#package-fallbacks)).
+- **Engine:** Pi (`pi`) on `PATH`, or Claude Code (`claude`) for `--engine claude` (local patch). Limen refuses OMP (see [Package fallbacks](#package-fallbacks)).
 - **Package route:** `pi-claude/claude-opus-5-5` at reasoning `high`. It needs the `pi-claude-bridge` Pi package and a Claude Code login (see [the `pi-claude` bridge](#package-fallbacks)).
 - **Last known-good versions:** pi 1.2.0 and Herdr 0.9.1. Limen records the versions on each job, but it does not refuse other versions.
 
@@ -96,9 +96,9 @@ The coordinator must pass the board choices explicitly. Package fallbacks apply 
 
 **The rule.** Limen starts jobs on Pi. The package route is `pi-claude/claude-opus-5-5` at reasoning `high`. Use `xhigh` only when the owner asks for it. `pi-claude/claude-fable-5-2` is the most powerful model; it is the choice only for architecture design, the most important checks or reviews, and when the owner asks for it. Limen refuses OMP.
 
-**Engine.** `--engine pi|devin` selects the job's agent: the Pi binary on the seat, or a Devin cloud session (see [Devin cloud jobs](#devin-cloud-jobs)). The order of priority is:
+**Engine.** `--engine pi|devin|claude` selects the job's agent: the Pi binary on the seat, a Devin cloud session (see [Devin cloud jobs](#devin-cloud-jobs)), or Claude Code in print mode (see [The `claude` engine](#the-claude-engine), a local patch). The order of priority is:
 
-1. `--engine pi|devin`
+1. `--engine pi|devin|claude`
 2. `LIMEN_ENGINE`
 3. Pi, when neither is set
 
@@ -127,6 +127,21 @@ A Devin job takes only `--model`: it names a Devin mode, and without it the orga
 **The `pi-claude` bridge.** A `pi-claude` model runs on the Claude Code bridge, which Limen names with `--extension`, because jobs otherwise start with `--no-extensions`. Pi loads the `pi-claude-bridge` package that `pi install` put under `~/.pi/agent/npm/node_modules` (scoped or not), and takes `--provider pi-claude --model claude-opus-5-5` or `--model pi-claude/claude-opus-5-5` as given. `spawn`, `continue` and `group start` refuse a missing bridge before any job exists. Limen does not install the bridge: any Pi package whose folder is named `pi-claude-bridge` counts, and the owner picks it. The package route was proven on 2026-11-10 with pi 1.5.0 and `pi install npm:@vanillagreen/pi-claude-bridge`. With `LIMEN_PREFLIGHT=auth`, a bridged route skips `pi auth check`, because the bridge signs in through Claude Code.
 
 **Auth.** Pi keeps its auth store in `~/.pi`; a bridged route uses the Claude Code login instead. Limen does not change Pi's settings or credentials.
+
+### The `claude` engine
+
+`--engine claude` runs the official, unmodified Claude Code binary (`claude -p`) as a detached job in the job's worktree. Log in once with `claude` yourself; the binary authenticates itself. Limen never reads, copies, stores or passes a Claude credential, sets no `ANTHROPIC_*` variable, and its preflight runs only `claude --version`. `LIMEN_CLAUDE` names another binary path.
+
+```bash
+limen spawn --engine claude --model sonnet --detached "instruction"
+```
+
+- **Model.** `--model` takes a Claude Code alias or model name (`haiku`, `sonnet`, `opus`). Without it, a claude job reads `LIMEN_CLAUDE_MODEL`, then uses `sonnet`; `LIMEN_WORKER_MODEL` and `LIMEN_REVIEWER_MODEL` name Pi models and do not apply.
+- **Reasoning.** `--thinking` takes `low`, `medium`, `high`, `xhigh` or `max` and reaches claude as `--effort`.
+- **Refused.** `--provider` (other than `anthropic`, which keeps `limen keeper` routes valid), `--extension`, `--tab` and `limen group start --engine claude`. Claude cannot load Limen's hooks, and a hosted tab and a group need them.
+- **Permissions.** Nobody answers a prompt in a detached job, so Limen passes `--permission-prompts none`: whatever would ask is denied. By default it also passes `--permission-mode acceptEdits`, which approves file edits inside the worktree only, and `--allowedTools=Bash`, so the worker can run checks and commit. No bypass is on by default. `LIMEN_CLAUDE_PERMISSION_MODE` (`acceptEdits`, `auto`, `dontAsk`, `plan` or `bypassPermissions`) and `LIMEN_CLAUDE_ALLOWED_TOOLS` (comma-separated, for example `Bash(npm *),Bash(git *)`; empty for none) override them. `bypassPermissions` is the blanket bypass: set it only for a worktree on a machine you would let any command run on. Pre-approved `Bash` can still write outside the worktree; narrow it with `LIMEN_CLAUDE_ALLOWED_TOOLS` when that matters. The job log records the mode and tools it ran with.
+- **Same as Pi.** The job record, `limen wait`, `jobs`, `stop`, timeout, tool-call cap, stalled-tool detection, review mode, `land` and the Herdr log tab. `limen steer` writes the steer inbox as for any job; the wrapper sends each steer to claude as a stream-json user message, which claude takes between tool calls. `limen continue` resumes the parent's Claude Code session (`--resume`) in the same worktree. The stream is copied into `session/<session-id>.jsonl`.
+- **Different from Pi.** Claude runs detached only: in Herdr a spawn without `--detached` falls back to detached with a note, and there is no hosted tab. The communication hook's guidance (register, styleguide, ticket, vision and board pointers) goes in once, with the system prompt and the first message, instead of every turn; its reminders after tool results are not given. Old `.pi/skills` are not offered; Claude Code reads its own skills and the worktree's `CLAUDE.md`.
 
 ### Personal model routes and Pi extensions
 
