@@ -145,10 +145,9 @@ test("a workspace job works in one child repository", async () => {
 
 test("an aggregating Git workspace that ignores its child repositories still runs one job per child", async () => {
 	const workspace = join(p.parent, "workspace-aggregating");
-	await repository(workspace);
+	await mkdir(workspace, { recursive: true });
 	await writeFile(join(workspace, ".gitignore"), "api/\n");
-	git(workspace, "add", ".gitignore");
-	git(workspace, "commit", "-q", "-m", "ignore children");
+	await repository(workspace);
 	await repository(join(workspace, "api"));
 	assert.equal(limen(p, ["workspace", "init"], { cwd: workspace }).status, 0);
 	assert.match(readFileSync(join(workspace, ".gitignore"), "utf8"), /^\/?\.limen\/$/m);
@@ -159,6 +158,5 @@ test("an aggregating Git workspace that ignores its child repositories still run
 	assert.equal(git(join(workspace, "api"), "rev-list", "--count", `main..limen/${id}`), "1");
 	assert.equal(git(workspace, "branch", "--list", `limen/${id}`), "");
 	const ticket = limen(p, ["ticket", "new", "workspace tickets work"], { cwd: workspace });
-	assert.equal(ticket.status, 0, ticket.stderr);
-	assert.ok(existsSync(join(workspace, "spec/features/planned")), ticket.stdout);
+	assert.ok(ticket.status === 0 && existsSync(join(workspace, "spec/features/planned")), ticket.stderr);
 });

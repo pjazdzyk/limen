@@ -25,6 +25,8 @@ import {
 const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
 const FLAGS = ["--engine", "pi", "--detached"];
 const CLAUDE = ["--engine", "claude", "--model", "haiku", "--detached"];
+const CLAUDE_SHOWN =
+	/--permission-mode acceptEdits --allowedTools=Bash .*model anthropic\/claude-haiku-9\n.*tokens 1 turns · input 1 · output 10 · cache read 100 · cache write 1,000/s;
 // One marker per project guidance source; the package capability frame and its cue are read from their own file.
 const STYLE = "style-marker-s4";
 const REGISTER = "register-marker-s4";
@@ -124,7 +126,7 @@ test("a running claude job gets each steer once and in order; an ended one refus
 	const before = readdirSync(join(dir, "steer"), { recursive: true }).sort();
 	assert.equal(limen(p, ["steer", id, "late"]).status, 1);
 	assert.deepEqual(readdirSync(join(dir, "steer"), { recursive: true }).sort(), before);
-	assert.ok(argv(id).join(" ").includes("--permission-mode acceptEdits --allowedTools=Bash "));
+	assert.ok(CLAUDE_SHOWN.test(`${argv(id).join(" ")}\n${limen(p, ["jobs", id]).stdout}`));
 });
 
 test("a worker prompt carries register and styleguide once, vision and board pointers, and no board body", () => {
