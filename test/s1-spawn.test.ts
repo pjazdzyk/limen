@@ -160,3 +160,10 @@ test("an aggregating Git workspace that ignores its child repositories still run
 	const ticket = limen(p, ["ticket", "new", "workspace tickets work"], { cwd: workspace });
 	assert.ok(ticket.status === 0 && existsSync(join(workspace, "spec/features/planned")), ticket.stderr);
 });
+
+test("the continue usage line lists the engines continue accepts, as docs/commands.md does", () => {
+	const usage = (text: string) => /limen continue .*?--engine (pi\|claude)\]/.exec(text)?.[1];
+	assert.equal(usage(limen(p, ["--help"]).stdout + limen(p, ["--help"]).stderr), "pi|claude");
+	assert.equal(usage(readFileSync(join(import.meta.dirname, "../docs/commands.md"), "utf8")), "pi|claude");
+	assert.match(limen(p, ["spawn", "--engine", "nope", "work"]).stderr, /pi, devin or claude/);
+});
