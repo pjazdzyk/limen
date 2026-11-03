@@ -1,9 +1,19 @@
 // S9 · sweep, prune and recovery: a dead or finished job is cleaned up, a live one is not. One plant, real bin/limen.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, writeSync } from "node:fs";
+import {
+	closeSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	symlinkSync,
+	writeSync,
+} from "node:fs";
 import { chmod, mkdir, rename, rm, utimes, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -112,6 +122,10 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	}
 	await writeFile(join(jobDir(p, gone), "state"), "running\n");
 	git(p.root, "worktree", "add", "-q", "--detach", join(liveTree, "tmp/scratch"), "HEAD"); // the live job's own
+	// A link in the worktree root is not a worktree: prune must not follow it and move what it points at.
+	const [sibling, siblingLink] = [join(p.parent, "sibling-checkout"), join(dirname(liveTree), "sibling-checkout")];
+	mkdirSync(sibling);
+	symlinkSync(sibling, siblingLink);
 	const pruned = limen(p, ["prune"]);
 	assert.match(pruned.stdout, new RegExp(`pruned .*/${stale} \\(job ${stale}\\): its record never got a state`));
 	assert.ok(pruned.stdout.includes(`kept ${held} (job ${picked}): process ${use.pid} works in it\n`), pruned.stdout);
@@ -119,6 +133,7 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	const others = [...[starting, gone].map((id) => join(halfTree, "..", id)), join(liveTree, "tmp/scratch"), held];
 	const kept = [liveTree, nestedTree, halfTree, jobDir(p, half), nestedDir, ...others];
 	assert.deepEqual([...dropped.filter(existsSync), ...kept.filter((path) => !existsSync(path))], [], "wrong prune");
+	assert.ok(existsSync(sibling) && lstatSync(siblingLink).isSymbolicLink(), "prune moved the checkout behind a link");
 	await Promise.all([writeFile(gate, "go\n"), release(nestedDir)]);
 	assert.deepEqual([waitJob(p, half), waitJob(p, nested, { cwd: liveTree })], ["failed", "failed"]);
 	const calls = [`jobs ${child}`, `steer ${child} hi`, `stop ${child} s9`, `wait ${child}`];

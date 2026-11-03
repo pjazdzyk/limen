@@ -404,7 +404,7 @@ async function pruneRepositoryWorktrees(
 				detached.push({ path, jobDir: owner?.jobDir, reason: busy, kept: true });
 				continue;
 			}
-			if (!(await detach(path))) {
+			if (!(await detach(path, worktreeRoot))) {
 				continue;
 			}
 			const reason = registered ? "no job records this worktree" : "directory is not a registered Git worktree";
@@ -434,8 +434,14 @@ async function removalCandidates(repository: string, worktreeRoot: string): Prom
 		}
 	}
 	for (const name of await readdir(worktreeRoot).catch(() => [])) {
-		const path = await resolved(resolve(worktreeRoot, name));
-		if (!(name.startsWith(".") || registered.has(path))) {
+		// A link is not a worktree. It may point at a primary checkout, and resolving it would move that checkout.
+		const entry = resolve(worktreeRoot, name);
+		const link = await lstat(entry).then(
+			(stats) => stats.isSymbolicLink(),
+			() => true,
+		);
+		const path = await resolved(entry);
+		if (!(link || name.startsWith(".") || registered.has(path)) && path.startsWith(`${worktreeRoot}/`)) {
 			candidates.set(path, false);
 		}
 	}
@@ -547,8 +553,18 @@ async function changedSince(folder: string, since: number): Promise<string | und
 	}
 	return;
 }
-/** Moves a worktree out of every job's reach in one rename beside it; false when it is gone already. */
-function detach(path: string): Promise<boolean> {
+/**
+ * Moves a worktree out of every job's reach in one rename beside it; false when it is gone already. A link, or a path
+ * outside the worktree root, is never moved: a link can name a primary checkout, and only the root is prune's.
+ */
+async function detach(path: string, worktreeRoot: string): Promise<boolean> {
+	const link = await lstat(path).then(
+		(stats) => stats.isSymbolicLink(),
+		() => true,
+	);
+	if (link || !path.startsWith(`${worktreeRoot}/`)) {
+		return false;
+	}
 	return rename(path, `${dirname(path)}/.pruned-${randomUUID()}`).then(
 		() => true,
 		() => false,
