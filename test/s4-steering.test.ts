@@ -127,6 +127,8 @@ test("a running claude job gets each steer once and in order; an ended one refus
 	assert.equal(limen(p, ["steer", id, "late"]).status, 1);
 	assert.deepEqual(readdirSync(join(dir, "steer"), { recursive: true }).sort(), before);
 	assert.ok(CLAUDE_SHOWN.test(`${argv(id).join(" ")}\n${limen(p, ["jobs", id]).stdout}`));
+	// The job folder lies outside the worktree, so claude is given it to write its notes for the coordinator there.
+	assert.ok(argv(id).join(" ").includes(` --add-dir ${dir} `));
 });
 
 test("a worker prompt carries register and styleguide once, vision and board pointers, and no board body", () => {
