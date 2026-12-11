@@ -2,7 +2,7 @@
 // from an allowlist, the scripted fake engine (test/fake-engine.mjs) as `pi` and `claude`, an empty Claude bridge in its
 // home for the package fallback model, and a fetch sink that records every request a Limen process makes. Scenarios wait on `limen wait`, file events and FIFOs; nothing here sleeps.
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, watch } from "node:fs";
+import { existsSync, readFileSync, statSync, watch } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -41,7 +41,10 @@ export async function plant(): Promise<Plant> {
 	const bin = join(parent, "bin");
 	const bridge = join(parent, "home/.pi/agent/npm/node_modules/@fixture/pi-claude-bridge/index.mjs");
 	await Promise.all([mkdir(bin), mkdir(dirname(bridge), { recursive: true })]);
-	await Promise.all([...["pi", "claude"].map((name) => symlink(FAKE_ENGINE, join(bin, name))), writeFile(bridge, "export default () => 0;")]);
+	await Promise.all([
+		...["pi", "claude"].map((name) => symlink(FAKE_ENGINE, join(bin, name))),
+		writeFile(bridge, "export default () => 0;"),
+	]);
 	await writeFile(join(parent, "sink.mjs"), sinkSource(parent));
 	const env = {
 		PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,

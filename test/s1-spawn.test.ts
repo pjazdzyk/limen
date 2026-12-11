@@ -152,7 +152,7 @@ test("an aggregating Git workspace that ignores its child repositories still run
 	assert.equal(limen(p, ["workspace", "init"], { cwd: workspace }).status, 0);
 	assert.match(readFileSync(join(workspace, ".gitignore"), "utf8"), /^\/?\.limen\/$/m);
 	assert.match(limen(p, ["init"], { cwd: workspace }).stderr, /is a Limen workspace/);
-	const id = spawnJob(p, "commit", ["--repo", "api"], { cwd: workspace });
+	const id = spawnJob(p, "commit\nfinish committed", ["--repo", "api"], { cwd: workspace });
 	assert.equal(waitJob(p, id, { cwd: workspace }), "done");
 	assert.equal(readFileSync(join(workspace, ".limen/jobs", id, "repo"), "utf8"), "api\n");
 	assert.equal(git(join(workspace, "api"), "rev-list", "--count", `main..limen/${id}`), "1");

@@ -7,7 +7,7 @@ export type StreamEvent =
 	| { readonly kind: "assistant"; readonly text: string; readonly stopReason?: string; readonly settled?: true }
 	| { readonly kind: "tool"; readonly name: string; readonly detail?: string }
 	| { readonly kind: "activity"; readonly name: Activity };
-/** Pi and OMP share one JSON event stream; claude's stream-json is read into the same events. */
+/** Pi (and an old OMP record) share one JSON event stream; claude's stream-json is read into the same events. */
 export function createStreamParser(engine: EngineId = "pi"): {
 	push(chunk: string): StreamEvent[];
 	flush(): StreamEvent[];

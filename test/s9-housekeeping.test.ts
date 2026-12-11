@@ -1,17 +1,7 @@
 // S9 · sweep, prune and recovery: a dead or finished job is cleaned up, a live one is not. One plant, real bin/limen.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import {
-	closeSync,
-	existsSync,
-	lstatSync,
-	mkdirSync,
-	openSync,
-	readdirSync,
-	readFileSync,
-	symlinkSync,
-	writeSync,
-} from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, symlinkSync, writeSync } from "node:fs";
 import { chmod, mkdir, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
@@ -78,6 +68,14 @@ function continuePruned(parent: string, tree: string, follow: string, head: stri
 	return id;
 }
 
+/** A link in a worktree root to a folder outside it, as to a primary checkout: prune must not follow it and move it. */
+function linkedCheckout(worktreeRoot: string): string {
+	const target = join(p.parent, "sibling-checkout");
+	mkdirSync(target);
+	symlinkSync(target, join(worktreeRoot, "sibling-checkout"));
+	return target;
+}
+
 test("spawn returns before --prepare; prune keeps live, nested and starting work, drops and explains the rest", async () => {
 	// Spawn returns while its job's --prepare still waits on a FIFO.
 	const [gate = "", prepared = ""] = ["prepare-gate", "prepared"].map((name) => join(p.parent, name));
@@ -122,18 +120,14 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	}
 	await writeFile(join(jobDir(p, gone), "state"), "running\n");
 	git(p.root, "worktree", "add", "-q", "--detach", join(liveTree, "tmp/scratch"), "HEAD"); // the live job's own
-	// A link in the worktree root is not a worktree: prune must not follow it and move what it points at.
-	const [sibling, siblingLink] = [join(p.parent, "sibling-checkout"), join(dirname(liveTree), "sibling-checkout")];
-	mkdirSync(sibling);
-	symlinkSync(sibling, siblingLink);
+	const sibling = linkedCheckout(dirname(liveTree)); // the folder behind it stays where it is
 	const pruned = limen(p, ["prune"]);
 	assert.match(pruned.stdout, new RegExp(`pruned .*/${stale} \\(job ${stale}\\): its record never got a state`));
 	assert.ok(pruned.stdout.includes(`kept ${held} (job ${picked}): process ${use.pid} works in it\n`), pruned.stdout);
 	const dropped = [...[landed, unmerged].map((id) => jobFile(p, id, "worktree")), jobDir(p, stale)];
 	const others = [...[starting, gone].map((id) => join(halfTree, "..", id)), join(liveTree, "tmp/scratch"), held];
-	const kept = [liveTree, nestedTree, halfTree, jobDir(p, half), nestedDir, ...others];
+	const kept = [liveTree, nestedTree, halfTree, jobDir(p, half), nestedDir, ...others, sibling];
 	assert.deepEqual([...dropped.filter(existsSync), ...kept.filter((path) => !existsSync(path))], [], "wrong prune");
-	assert.ok(existsSync(sibling) && lstatSync(siblingLink).isSymbolicLink(), "prune moved the checkout behind a link");
 	await Promise.all([writeFile(gate, "go\n"), release(nestedDir)]);
 	assert.deepEqual([waitJob(p, half), waitJob(p, nested, { cwd: liveTree })], ["failed", "failed"]);
 	const calls = [`jobs ${child}`, `steer ${child} hi`, `stop ${child} s9`, `wait ${child}`];
@@ -166,14 +160,24 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 test("the armed automatic retire pass takes old ended records whose branch landed or is gone, and once only (F977)", async () => {
 	await rm(join(p.root, ".limen/retire-armed"), { force: true }); // the manual retire above armed this plant
 	const [unlanded, old, g9] = [spawnJob(p, "commit"), "2000-01-01T00:00:00.000Z", join(p.root, ".limen/groups/g9")];
-	const names = ["gone", "landed", "fresh", "running", "member"].map((name) => `2000-02-${name}-aaaaaaaa`);
-	const [gone = "", landed = "", fresh = "", running = "", member = ""] = names;
+	const names = ["gone", "landed", "fresh", "running", "member", "outside"].map((name) => `2000-02-${name}-aaaaaaaa`);
+	const [gone = "", landed = "", fresh = "", running = "", member = "", outside = ""] = names;
 	git(p.root, "branch", `limen/${landed}`, "HEAD");
+	// A landed branch checked out outside the worktree root, as in a primary checkout: its folder and branch stay.
+	const outsideTree = join(p.parent, "outside-checkout");
+	git(p.root, "worktree", "add", "-q", "-b", `limen/${outside}`, outsideTree, "HEAD");
 	await mkdir(g9, { recursive: true });
 	await writeFile(`${g9}/run.json`, JSON.stringify({ members: [{ id: member }], closed: false }));
 	for (const id of names) {
 		const [state, ended] = [id === running ? "running" : "done", id === fresh ? new Date().toISOString() : old];
-		const files = { state, "finished-at": ended, branch: `limen/${id}`, group: id === member ? "g9" : "" };
+		const files = {
+			state,
+			"finished-at": ended,
+			branch: `limen/${id}`,
+			group: id === member ? "g9" : "",
+			worktree: "",
+		};
+		files.worktree = id === outside ? outsideTree : "";
 		await mkdir(jobDir(p, id));
 		await Promise.all(Object.entries(files).map(([name, value]) => writeFile(join(jobDir(p, id), name), `${value}\n`)));
 	}
@@ -185,9 +189,13 @@ test("the armed automatic retire pass takes old ended records whose branch lande
 	};
 	assert.match(await pass(), /retire: not armed: run limen prune --retire once to start the 14 d retire/);
 	await writeFile(join(p.root, ".limen/retire-armed"), "");
-	assert.match(await pass(), RegExp(`retired 2 records ended over 14 d .* branches: ${gone} ${landed} \\(`));
+	assert.match(
+		await pass(),
+		RegExp(`retired 3 records ended over 14 d .*, deleted 1 .*: ${gone} ${landed} ${outside} \\(`),
+	);
 	const left = [...names, unlanded].filter((id) => existsSync(jobDir(p, id)));
 	const branch = git(p.root, "branch", "--list", `limen/${landed}`);
+	assert.ok(existsSync(join(outsideTree, ".git")) && git(p.root, "branch", "--list", `limen/${outside}`));
 	assert.deepEqual([...left, jobFile(p, running, "state"), branch], [fresh, running, member, unlanded, "running", ""]);
 	assert.match(await pass(), /retire: nothing to retire: no done, failed or stopped record outside an open group/);
 });

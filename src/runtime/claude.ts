@@ -8,6 +8,7 @@ import { readdir, readFile } from "node:fs/promises";
 import type { Writable } from "node:stream";
 import { jobGuidance } from "../../hook/communication.ts";
 import { sweepSteers } from "../../hook/steering.ts";
+import { jobStart } from "../job/first-prompt.ts";
 import type { EngineArgv } from "./engine.ts";
 
 const EFFORT = ["low", "medium", "high", "xhigh", "max"];
@@ -41,10 +42,10 @@ export function checkClaudeFlags(input: {
 	readonly extensions: readonly string[];
 }): void {
 	if (input.provider && input.provider !== "anthropic") {
-		throw new Error("--provider is for pi and omp; claude uses its own login (omit --provider, or pass anthropic)");
+		throw new Error("--provider is for pi; claude uses its own login (omit --provider, or pass anthropic)");
 	}
 	if (input.extensions.length) {
-		throw new Error("--extension is for pi and omp; claude cannot load Limen or worker extensions");
+		throw new Error("--extension is for pi; claude cannot load Limen or worker extensions");
 	}
 	if (input.thinking && !EFFORT.includes(input.thinking)) {
 		throw new Error(`claude takes --thinking ${EFFORT.join(", ")} (passed to claude as --effort)`);
@@ -119,8 +120,9 @@ async function claudeSession(jobDir: string, resume: boolean): Promise<string> {
 }
 
 /**
- * The session, system prompt and first message of a claude job. The Pi/OMP communication hook adds the project's
- * guidance to every turn; claude cannot load it, so the same text rides the system prompt and the first message once.
+ * The session, system prompt and first message of a claude job. The Pi communication hook adds the project's guidance
+ * to every turn and the project reminders and complaint step to the first; claude cannot load it, so the same text
+ * rides the system prompt and the first message once.
  */
 export async function claudeLaunch(input: {
 	readonly jobDir: string;
@@ -134,7 +136,7 @@ export async function claudeLaunch(input: {
 	return {
 		session: await claudeSession(input.jobDir, input.resume),
 		preamble: guidance.system ? `${input.preamble}\n\n${guidance.system}` : input.preamble,
-		message: `${guidance.cue}\n\n${task}`,
+		message: `${guidance.cue}\n\n${jobStart(input.jobDir)}\n\n${task}`,
 	};
 }
 
@@ -148,7 +150,7 @@ export type ClaudeDriver = {
 
 /**
  * The task and every `limen steer` reach claude as stream-json user messages on stdin. Claude takes a message
- * that arrives mid-turn between tool calls, the same place the Pi/OMP steering hook delivers.
+ * that arrives mid-turn between tool calls, the same place the Pi steering hook delivers.
  */
 export function driveClaude(stdin: Writable, jobDir: string, session: string, task: string): ClaudeDriver {
 	const transcript = `${jobDir}/session/${session}.jsonl`;
@@ -162,7 +164,8 @@ export function driveClaude(stdin: Writable, jobDir: string, session: string, ta
 	let open = true;
 	let buffer = "";
 	const sweep = () => (open ? sweepSteers(jobDir, send) : 0);
-	writeFileSync(`${jobDir}/steer/ready`, "1\n");
+	// `limen steer` reads `ready` as a live session while this process, the job's wrapper, runs.
+	writeFileSync(`${jobDir}/steer/ready`, `${process.pid}\n`);
 	let watcher: FSWatcher | undefined;
 	try {
 		watcher = watch(`${jobDir}/steer`, { recursive: true }, () => void sweep());

@@ -303,9 +303,14 @@ async function deleteLandedBranch(
 		return { branch };
 	}
 	try {
+		// Only a worktree in the repository's Limen worktree root moves; one elsewhere, the primary checkout too, stays.
+		const worktreeRoot = await resolved(`${dirname(repository)}/.${basename(repository)}-limen-worktrees`);
+		if (path && !(await movable(path, worktreeRoot))) {
+			return { branch, kept: `it is checked out at ${path}, outside ${worktreeRoot}`, checkout: path };
+		}
 		if (path) {
 			trashRoots.add(dirname(path));
-			await detach(path);
+			await detach(path, worktreeRoot);
 			pruneWorktrees(repository);
 		}
 		deleteBranch(repository, branch);
@@ -554,15 +559,19 @@ async function changedSince(folder: string, since: number): Promise<string | und
 	return;
 }
 /**
- * Moves a worktree out of every job's reach in one rename beside it; false when it is gone already. A link, or a path
- * outside the worktree root, is never moved: a link can name a primary checkout, and only the root is prune's.
+ * Whether prune may move this path: a folder, not a link, below the worktree root. A link can name a primary checkout,
+ * and only the root is prune's.
  */
-async function detach(path: string, worktreeRoot: string): Promise<boolean> {
+async function movable(path: string, worktreeRoot: string): Promise<boolean> {
 	const link = await lstat(path).then(
 		(stats) => stats.isSymbolicLink(),
-		() => true,
+		() => false,
 	);
-	if (link || !path.startsWith(`${worktreeRoot}/`)) {
+	return !link && path.startsWith(`${worktreeRoot}/`);
+}
+/** Moves a worktree out of every job's reach in one rename beside it; false when it is gone already or not movable. */
+async function detach(path: string, worktreeRoot: string): Promise<boolean> {
+	if (!(await movable(path, worktreeRoot))) {
 		return false;
 	}
 	return rename(path, `${dirname(path)}/.pruned-${randomUUID()}`).then(
