@@ -100,44 +100,39 @@ export function completionWake(
 	const empty = jobProducedNothing(job);
 	const scout = state === "done" && !empty && text(join(job, "role")) === "scout";
 	const facts = empty ? "It produced nothing (0 tool calls, no commits)." : "";
-	let handoff = "The job failed or stopped; inspect the failure before deciding whether to resume work.";
+	let handoff = "";
 	if (unfinished) {
 		handoff = `${unfinishedStep(unfinished, id)} Land refuses it until it is done.`;
 	}
 	if (state === "done") {
 		handoff = scout
 			? "Scout done. Nothing to land: the final message is its evidence packet, leads and not facts."
-			: "Job done. Next step: land it, or name the check that still blocks landing. Done does not mean that review passed.";
+			: "Done is not review approval.";
 	}
 	if (open.length && !scout) {
-		handoff =
-			"The worker left the checks above open. Decide for each before you land: continue the job, start a review, " +
-			"or accept it and tell the user why.";
+		handoff = "Decide each open check before landing.";
 	}
-	let instruction =
-		"Inspect the job record, failure and log/session. A repair handoff states the observed failure with its evidence and names a cause only when you verified it. Resume focused fixes and re-review if appropriate; do not treat this failure as a new-spawn or release signal. Keep the user informed; ask only when genuine product ambiguity, a scope or risk tradeoff, or an irreversible action needs a human decision.";
+	let instruction = "Inspect the failure and saved work before deciding whether to resume.";
 	if (state === "done") {
-		const land = open.length
-			? "Then decide each open check, and land the work at the verified commit only after that."
-			: "Then land the work at the verified commit.";
-		// A route's own wording (the Herdr prompt to an OMP coordinator) replaces only the landing instruction.
-		instruction =
-			routeInstruction ??
-			`Inspect the job record, branch diff and commits, log/session, and relevant checks. ${land} If a check blocks landing, name that check and resume a focused fix. ${keeperHint(job, id)} After it lands, continue with the next item on the board. Keep the user informed; ask only when genuine product ambiguity, a scope or risk tradeoff, or an irreversible action needs a human decision.`;
+		instruction = routeInstruction ?? `Review the diff and checks before landing. ${keeperHint(job, id)}`;
 	}
 	if (unfinished) {
-		instruction =
-			"Read its final message and the branch diff. Keep the user informed; ask only when a genuine product decision needs them.";
+		instruction = "Read the final message and branch diff before resuming.";
 	}
 	if (scout) {
-		instruction =
-			"Read the packet's top finding once at its path before you act on it, and treat an unlabeled finding as guessed. Then decide and make the change yourself, or put the packet in a worker handoff under `Helper packet (leads, not facts):`. Keep the user informed; ask only when a genuine product decision needs them.";
+		instruction = "Verify the packet's top finding at its cited source before using it.";
 	}
 	if (empty) {
-		instruction =
-			"Inspect the job record and log/session to understand why, then resume focused work if the ticket remains open. Keep the user informed; ask only when genuine product ambiguity, a scope or risk tradeoff, or an irreversible action needs a human decision.";
+		instruction = "Inspect the record and log/session before resuming focused work.";
 	}
-	return joinWake(lead, jobEnding(job, wakeResultChars()), [facts, handoff].filter(Boolean).join("\n\n"), instruction);
+	const handoffPath = join(job, "handoff.md");
+	const pointer = existsSync(handoffPath) ? `Handoff: ${handoffPath}` : `Record: ${job}`;
+	return joinWake(
+		lead,
+		jobEnding(job, wakeResultChars()),
+		[facts, handoff, pointer].filter(Boolean).join("\n\n"),
+		instruction,
+	);
 }
 /**
  * The first line of the job's start notice, when the job waited in the start queue and `session` never got that
@@ -155,10 +150,12 @@ function missedStartNotice(job: string, session: string | undefined): string {
 export function keeperHint(job: string, id: string): string {
 	// A keeper always changes a ticket; sending it to another keeper would loop.
 	if (text(join(job, "role")) === "keeper") {
-		return "This is the spec keeper: land it, since it carries the work and the spec fixes. If it made no commit, land the original job.";
+		return "Land this keeper, or the original job if the keeper made no commit.";
 	}
-	const ticket = ticketPointers(text(join(job, "task.md")))[0]?.path ?? "<ticket>";
-	return `If it added, moved or changed a ticket, start limen keeper ${ticket} --job ${id} --engine <engine> --provider <provider> --model <model> --thinking <level> and land the keeper job instead.`;
+	const ticket = ticketPointers(text(join(job, "task.md")))[0]?.path;
+	return ticket
+		? `Ticket changes: run limen keeper ${ticket} --job ${id} --engine <engine> --provider <provider> --model <model> --thinking <level> and land that job.`
+		: "Ticket changes need `limen keeper` before landing.";
 }
 export function advisoryWake(
 	job: string,

@@ -71,4 +71,8 @@ test("under LIMEN_WAKE_RESULT_CHARS a coordinator wake cuts a long final message
 	assert.match(cut, /line 1[0-9] of the final message\n… \d+ more characters, the whole message in .*result\n/);
 	assert.doesNotMatch(cut, /line 79 of/);
 	assert.match(cut, /Commits:\nabc x{155}…\n/);
+	assert.ok(cut.length < 1400, `bounded wake is ${cut.length} characters`);
+	await writeFile(join(dir, "handoff.md"), "Detailed evidence, not wake text.");
+	assert.ok(wake().includes(`Handoff: ${join(dir, "handoff.md")}`));
+	assert.doesNotMatch(wake(), /Detailed evidence|Keep the user informed|genuine product ambiguity/);
 });

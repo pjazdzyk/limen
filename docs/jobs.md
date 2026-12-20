@@ -36,7 +36,9 @@ For a Herdr wake, `limen jobs <id>` shows the result as `herdr-wake`: `turn obse
 
 `limen continue` from a shell with no wake route (no Pi session and no Herdr pane), for example a remote executor, keeps the parent's route: the parent's coordinator gets the continuation's wake.
 
-Both routes carry the same completion facts: the task, branch and repository, stop reason, at most ten commits, the whole final message, and undelivered steers when present. The final message is never cut: the coordinator decides the next step from it. `limen wait`, the finish webhook's `handoff` and the group lead's result carry it whole too. A job with zero recorded tool calls and no commits says that it produced nothing. Missing evidence files remain absent from the wake; the route-specific next-step instruction may differ.
+Both routes carry the same completion facts and short next step: the task, branch and repository, terminal reason, at most ten commits, final message, and undelivered steers when present. A wake links `handoff.md` when it exists, otherwise the job folder. Read the current state and that handoff before the diff and checks. Use the log/session when evidence is missing or the run failed, not as a routine second handoff. Done is not review approval.
+
+The final message is whole by default. A positive integer in `LIMEN_WAKE_RESULT_CHARS` bounds its excerpt at a line end when possible and links the full `result`. This setting also bounds each commit line at 160 characters. It does not bound `limen wait`, the finish webhook's `handoff`, or the group lead's result. A job with zero recorded tool calls and no commits says that it produced nothing. Missing evidence files remain absent from the wake.
 
 ### Job states
 

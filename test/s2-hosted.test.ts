@@ -92,8 +92,14 @@ before(async () => {
 	herdr = join(p.parent, "herdr");
 	await mkdir(herdr);
 	await writeFile(join(herdr, "state.json"), JSON.stringify({ workspaces: [], tabs: {}, procs: {}, agents: {} }));
-	await writeFile(join(herdr, "herdr"), herdrSource, { mode: 0o755 });
-	await new Promise<void>((resolve) => socket.listen(join(herdr, "h.sock"), resolve));
+	// Linux abstract sockets keep this fixture inside the process even when TMPDIR exceeds the Unix path limit.
+	const address = process.platform === "linux" ? `\0limen-herdr-${process.pid}` : join(herdr, "h.sock");
+	await writeFile(
+		join(herdr, "herdr"),
+		herdrSource.replace('path.join(__dirname, "h.sock")', JSON.stringify(address)),
+		{ mode: 0o755 },
+	);
+	await new Promise<void>((resolve, reject) => socket.once("error", reject).listen(address, resolve));
 	// The caller is a coordinator pane with no Pi session: its wake travels as one Herdr prompt. Sweeps confirm at once.
 	env = { LIMEN_HERDR: join(herdr, "herdr"), HERDR_ENV: "1", HERDR_PANE_ID: COORDINATOR, HERDR_TAB_ID: "coord:t0" };
 	env.LIMEN_REAP_CONFIRM_MS = "1";
