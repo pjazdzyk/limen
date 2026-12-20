@@ -125,7 +125,10 @@ test("S10: only an authorized request rings the doorbell, the App replies once e
 		LIMEN_GITHUB_WORKER_UID: workerUid,
 		LIMEN_GITHUB_LIMEN_BIN: LIMEN,
 	};
-	const poll = () => assert.equal(limen(p, ["github", "poll"], { env }).status, 0);
+	const poll = () => {
+		const run = limen(p, ["github", "poll"], { env });
+		assert.equal(run.status, 0, run.stderr);
+	};
 	// Every write to the repository; the App's token exchange is a POST outside it.
 	const posts = () =>
 		requests(p).filter((request) => request.method !== "GET" && request.url.includes(`/repos/${REPO}/`));

@@ -72,9 +72,9 @@ test("a coordinator's step waits for its last job; limen complain lines stay who
 	assert.equal(coordinatorStep(root, "s1", ""), undefined);
 	await writeFile(join(root, ".limen/jobs/j1/state"), "done");
 	assert.match(coordinatorStep(root, "s1", "") ?? "", /^\[limen\] Before you end, .*`limen complain .*\nThen end/s);
-	// Each writer runs outside the plant and writes to the plant root; a line break becomes a space.
-	const env = { ...process.env, LIMEN_CONTEXT_ROOT: root, PI_SESSION_ID: "s1" };
-	const writers = Array.from({ length: 20 }, () => spawn(LIMEN, ["complain", "A  b,\nc."], { cwd: tmpdir(), env }));
+	// Each writer runs outside a Git checkout and writes to the plant root. A line break becomes a space.
+	const env = { ...process.env, GIT_CEILING_DIRECTORIES: tmpdir(), LIMEN_CONTEXT_ROOT: root, PI_SESSION_ID: "s1" };
+	const writers = Array.from({ length: 20 }, () => spawn(LIMEN, ["complain", "A  b,\nc."], { cwd: root, env }));
 	await Promise.all(writers.map((child) => new Promise((done) => child.on("exit", done))));
 	const line = `- \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d ${Intl.DateTimeFormat().resolvedOptions().timeZone} · session s1 · #limen #u14-\\S+ · A b, c\\.`;
 	const text = await readFile(join(root, "spec/complain.md"), "utf8");
