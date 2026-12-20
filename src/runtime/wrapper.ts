@@ -102,7 +102,7 @@ export async function runInternalJob(): Promise<void> {
 	const profile = await jobProfile(jobDir);
 	// A group member runs on its group's deadline and a Devin job runs in the cloud; both start at once.
 	const gate = !(membership || profile.id === "devin") && (await enterStartQueue(jobDir));
-	// Spawn waits for this handshake, not for the queue or setup, so it returns before prune and --prepare run.
+	// Spawn waits for this handshake, not for the queue or setup, so it returns before --prepare runs.
 	// One handshake per run: a second one races the first one's `born` write and can crash the wrapper.
 	const early = Boolean(process.env.LIMEN_SETUP_KEEP || gate);
 	if (early) {

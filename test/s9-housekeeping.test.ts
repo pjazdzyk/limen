@@ -76,7 +76,17 @@ function linkedCheckout(worktreeRoot: string): string {
 	return target;
 }
 
-test("spawn returns before --prepare; prune keeps live, nested and starting work, drops and explains the rest", async () => {
+async function startWithoutPrune(): Promise<string> {
+	const survivor = spawnJob(p, "commit");
+	assert.equal(waitJob(p, survivor), "failed");
+	const live = spawnJob(p, "block");
+	await until(jobDir(p, live), () => existsSync(join(jobDir(p, live), "fake-blocked-1")));
+	assert.ok(existsSync(jobFile(p, survivor, "worktree")), "new jobs must not sweep finished worktrees");
+	assert.doesNotMatch(jobFile(p, live, "log"), /prune:/);
+	return live;
+}
+
+test("spawn leaves finished worktrees alone and returns before --prepare; explicit prune keeps live, nested and starting work", async () => {
 	// Spawn returns while its job's --prepare still waits on a FIFO.
 	const [gate = "", prepared = ""] = ["prepare-gate", "prepared"].map((name) => join(p.parent, name));
 	execFileSync("mkfifo", [gate]);
@@ -93,8 +103,7 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	assert.equal(waitJob(p, lost), "failed");
 	assert.ok(jobFile(p, lost, "log").includes(`failed: worktree ${jobFile(p, lost, "worktree")} `));
 	assert.equal(limen(p, ["ask", "K?", "--ticket", "F001"], { env: { PI_SESSION_ID: "s9" } }).status, 0); // live has it
-	const live = spawnJob(p, "block");
-	await until(jobDir(p, live), () => jobFile(p, live, "log").includes("prune: removed"));
+	const live = await startWithoutPrune();
 	const liveTree = jobFile(p, live, "worktree");
 	// Another checkout (the live job's worktree) runs its own job; its worktree nests inside this plant's worktree root.
 	assert.equal(limen(p, ["init"], { cwd: liveTree }).status, 0);
@@ -104,11 +113,11 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	const nested = spawnJob(p, "block", [], { cwd: liveTree });
 	const nestedDir = join(liveTree, ".limen/jobs", nested);
 	const nestedTree = readFileSync(join(nestedDir, "worktree"), "utf8").trim();
-	await until(nestedDir, () => readFileSync(join(nestedDir, "log"), "utf8").includes("prune: removed"));
+	await until(nestedDir, () => existsSync(join(nestedDir, "fake-blocked-1")));
 	// With its job's environment the same worktree answers to the plant: a child goes in the plant's root, at its HEAD.
 	const own = { cwd: liveTree, env: { LIMEN_JOB: "1", LIMEN_JOB_ID: live, LIMEN_CONTEXT_ROOT: p.root } };
 	const [child = "", childTree = ""] = await privateChild(live, own);
-	await until(jobDir(p, child), () => jobFile(p, child, "log").includes("prune: removed"));
+	await until(jobDir(p, child), () => existsSync(join(jobDir(p, child), "fake-blocked-1")));
 	// Records with a worktree and no state, their spawner alive (this test) or long gone; one running, its process gone.
 	const [stale, starting, gone] = ["2000-01-stale-aaaaaaaa", "2000-01-starting-aaaaaaaa", "2000-01-gone-aaaaaaaa"];
 	for (const id of [stale, starting, gone]) {

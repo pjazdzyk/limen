@@ -195,21 +195,6 @@ export function pruneLine(line: PruneLine): string {
 	const job = line.jobDir ? basename(line.jobDir) : "none";
 	return `${line.kept ? "kept" : "pruned"} ${line.path} (job ${job}): ${line.reason}`;
 }
-/**
- * Prunes, writes each line to this job's log and each removal to the log of the job whose worktree went; returns the
- * removals. A kept worktree is kept again at every spawn, so its own log does not hear it each time.
- */
-export async function pruneForJob(jobDir: string, root: string, keep: readonly string[]): Promise<number> {
-	const lines = await pruneFinishedWorktrees(root, keep);
-	for (const each of lines) {
-		const line = pruneLine(each);
-		await appendLimenLog(jobDir, line);
-		if (!each.kept && each.jobDir && each.jobDir !== jobDir) {
-			await appendLimenLog(each.jobDir, line).catch(() => {});
-		}
-	}
-	return lines.filter((line) => !line.kept).length;
-}
 export async function pruneFinishedWorktrees(root: string, keep: readonly string[] = []): Promise<PruneLine[]> {
 	const jobsRoot = `${root}/.limen/jobs`;
 	const keepPaths = new Set<string>();

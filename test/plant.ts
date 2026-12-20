@@ -7,6 +7,8 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { containEscapedDescendants, type JobProcess, processInfo } from "../src/runtime/contain.ts";
+import { ownedToolDescendants } from "../src/runtime/stalled-tool.ts";
 
 export const LIMEN = fileURLToPath(new URL("../bin/limen", import.meta.url));
 const FAKE_ENGINE = fileURLToPath(new URL("./fake-engine.mjs", import.meta.url));
@@ -55,6 +57,7 @@ export async function plant(): Promise<Plant> {
 		LIMEN_HUNK: "0",
 		GIT_CONFIG_GLOBAL: "/dev/null",
 		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_CEILING_DIRECTORIES: BASE,
 		LIMEN_WEBHOOK_RETRY_MS: "100",
 		LIMEN_PRUNE_QUIET_MS: "0", // a finished worktree's recent files do not keep it; s9 sets the hour
 		// Without start-reading.json the reading is unknown and the gate is open; a test writes the file to close it.
@@ -70,8 +73,19 @@ export async function plant(): Promise<Plant> {
 		bin,
 		env,
 		cleanup: async () => {
-			// Engines carry the plant path in argv; ending them lets their wrappers finish before the files go.
-			spawnSync("pkill", ["-f", parent]);
+			// The preload records only processes this plant started. Containment checks each birth before signaling its pid.
+			const owned: JobProcess[] = readFileSync(join(parent, "owned-pids"), "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			const self = await processInfo(process.pid);
+			for (const root of [...owned, ...(self.kind === "present" ? [self.process] : [])]) {
+				const current = await processInfo(root.pid);
+				if (current.kind === "present" && current.process.born === root.born) {
+					owned.push(...((await ownedToolDescendants(root.pid, root.born)) ?? []));
+				}
+			}
+			await containEscapedDescendants(parent, [...new Map(owned.map((p) => [p.pid, p])).values()], "after test");
 			await rm(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 		},
 	};
@@ -213,6 +227,9 @@ export function git(cwd: string, ...args: readonly string[]): string {
 
 function sinkSource(parent: string): string {
 	return `import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { processInfo } from ${JSON.stringify(new URL("../src/runtime/contain.ts", import.meta.url).href)};
+const identity = await processInfo(process.pid);
+if (identity.kind === "present") appendFileSync(${JSON.stringify(join(parent, "owned-pids"))}, JSON.stringify(identity.process) + "\\n");
 globalThis.fetch = async (input, init = {}) => {
 	const url = String(input instanceof Request ? input.url : input);
 	const body = typeof init.body === "string" ? init.body : init.body ? String(init.body) : "";

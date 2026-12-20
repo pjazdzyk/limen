@@ -163,7 +163,7 @@ type SpawnedJob = {
 	readonly preamble: string;
 	readonly role: string;
 	readonly memberDeadline: number | undefined;
-	/** What the wrapper or supervisor runs after its handshake: prune keeping the spawner's checkout, then --prepare. */
+	/** What the wrapper or supervisor runs after its handshake: the armed retire pass, then --prepare. */
 	readonly setup: { readonly LIMEN_SETUP_KEEP: string; readonly LIMEN_SETUP_PREPARE: string };
 };
 async function spawnJob(args: readonly string[], cwd: string, group?: SpawnGroup): Promise<void> {
