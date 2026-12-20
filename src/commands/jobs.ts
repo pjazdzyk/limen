@@ -353,7 +353,7 @@ async function readJobFields(jobDir: string): Promise<JobFields> {
 		advisory,
 		parent,
 		engine,
-		stopReason,
+		stopReason: stopReason || (state !== "running" && state !== "done" ? await text(`${jobDir}/end-reason`) : ""),
 	};
 }
 async function readJobEvidence(

@@ -75,6 +75,7 @@ export async function finalizeJob(
 	if (open.length) {
 		await atomicWrite(`${jobDir}/open-checks`, `${open.join("\n")}\n`);
 	}
+	await atomicWrite(`${jobDir}/end-reason`, `${detail}\n`);
 	await atomicWrite(`${jobDir}/finished-at`, `${new Date().toISOString()}\n`);
 	// The terminal log line lands before the state flip; state is the commit point observers key on, and the story must already be durable when they see it.
 	const inbox = await readdir(`${jobDir}/steer/inbox`).catch(() => []);

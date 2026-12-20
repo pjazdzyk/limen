@@ -445,7 +445,8 @@ export async function runInternalJob(): Promise<void> {
 	if (exhausted) {
 		await exhaustionTermination;
 	} else if (stopRequested || result.signal === "SIGTERM" || result.signal === "SIGKILL") {
-		await finalizeJob(jobDir, "stopped", "process group interrupted", shutdownDeadline);
+		const reason = (await textFile(`${jobDir}/stop-requested`)) || "process group interrupted";
+		await finalizeJob(jobDir, requestedTerminal(reason), reason, shutdownDeadline);
 	} else if (result.error) {
 		await finalizeJob(jobDir, "failed", result.error.message);
 	} else if (result.code === 0) {

@@ -24,6 +24,11 @@ export function jobEnding(job: string, resultChars?: number): string {
 	if (stop) {
 		sections.push(`Stop reason: ${stop}`);
 	}
+	const state = text(join(job, "state"));
+	const reason = state === "failed" || state === "stopped" ? text(join(job, "end-reason")) : "";
+	if (reason && reason !== stop) {
+		sections.push(`End reason: ${reason}`);
+	}
 	const commits = existsSync(join(job, "commits")) ? text(join(job, "commits")) : undefined;
 	if (commits !== undefined) {
 		const lines = commits.split("\n").filter(Boolean);

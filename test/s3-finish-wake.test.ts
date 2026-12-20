@@ -84,6 +84,8 @@ test("a job that ends done, failed or on a provider error wakes its session once
 	await release(second);
 	await until(second, () => engineEvents(second).some((event) => event.event === "exit"));
 	assert.deepEqual(states, { done: "done", failed: "failed", provider: "failed", late: "done", asked: "done" });
+	assert.equal(jobFile(p, ids.failed, "end-reason"), "worker exited with code 7");
+	assert.match(limen(p, ["jobs", ids.failed]).stdout, /stop-reason:\n {4}worker exited with code 7/);
 	const asks = [ids.asked, ids.done].map((id) => jobFile(p, id, "log").split("asked for finish").length - 1);
 	assert.deepEqual(
 		[asks, jobFile(p, ids.asked, "result")],
@@ -95,6 +97,7 @@ test("a job that ends done, failed or on a provider error wakes its session once
 	const first = (id: string) => [coord, second].flatMap((dir) => wakes(dir, id))[0]?.text;
 	const [failed = "", done = "", provider = ""] = [ids.failed, ids.done, ids.provider].map(first);
 	assert.match(failed, /produced nothing/);
+	assert.match(failed, /End reason: worker exited with code 7/);
 	assert.doesNotMatch(done, /produced nothing/);
 	assert.ok(done.includes(`Final message:\n${handoff.replaceAll("\\n", "\n")}\n\n`));
 	assert.equal(jobFile(p, ids.provider, "result"), FINAL.text); // stdout cut it inside letters of 2, 3 and 4 bytes
@@ -118,6 +121,8 @@ test("stop, timeout, the tool cap and a stalled tool each end a job once and wak
 	const states = Object.fromEntries(Object.entries(ids).map(([name, id]) => [name, waitJob(p, id)]));
 	assert.deepEqual(states, { stopped: "stopped", timeout: "failed", cap: "failed", stall: "failed", kept: "failed" });
 	assert.equal(jobFile(p, ids.timeout, "log").match(/steered: 1 min left before the timeout: /g)?.length, 1);
+	assert.equal(jobFile(p, ids.stopped, "end-reason"), "test stop");
+	assert.equal(jobFile(p, ids.timeout, "end-reason"), "timeout after 3000ms");
 	assert.match(jobFile(p, ids.stall, "log"), /timeout is not a limit.*timed out after 1 s.*CPU-idle child for 2s/s);
 	assert.doesNotMatch(jobFile(p, ids.kept, "log"), /prepare failed/);
 	// One terminal line each; a stop logs two until F928 lands (stop.ts's 25 ms grace races the finalize).
